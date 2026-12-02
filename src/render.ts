@@ -1,6 +1,5 @@
+import { CLAUDE_ACCOUNT_PREFIX } from "./providers/claude.ts";
 import type { ProviderSnapshot, Window } from "./types.ts";
-
-const BAR_CELLS = 8;
 
 /** The only window shown. Both providers' weekly windows are labelled this. */
 const WEEKLY_LABEL = "wk";
@@ -18,9 +17,16 @@ export function formatWindow(window: Window, now: Date): string {
   return `${window.label} ${Math.round(window.usedPercent)}%${formatReset(window.resetsAt, now)}`;
 }
 
-export function formatBar(usedPercent: number): string {
-  const filled = Math.min(BAR_CELLS, Math.max(0, Math.round((usedPercent / 100) * BAR_CELLS)));
-  return "█".repeat(filled) + "░".repeat(BAR_CELLS - filled);
+const FILL_GLYPHS = ["○", "◔", "◑", "◕", "●"];
+
+/** One-character gauge of quota used, in quarters: ○ ◔ ◑ ◕ ●. */
+export function fillGlyph(usedPercent: number): string {
+  const step = Math.round((Math.max(0, Math.min(100, usedPercent)) / 100) * (FILL_GLYPHS.length - 1));
+  return FILL_GLYPHS[step]!;
+}
+
+function formatUsd(amount: number): string {
+  return amount < 10 ? `$${amount.toFixed(2)}` : `$${Math.round(amount)}`;
 }
 
 /** Highest-pressure window, used for the compact one-line variant. */
@@ -31,18 +37,22 @@ export function headroom(snapshot: ProviderSnapshot): Window | undefined {
   );
 }
 
-/** `claude wk ████░░░░ 46% 3d`, or `claude wk n/a` when the provider has no weekly window. */
-function formatProvider(snapshot: ProviderSnapshot, now: Date): string {
+/** `claude ◑46% 3d`, `kataleptic $271`, or `<label> n/a`; `labels` renames providers and accounts. */
+function formatProvider(snapshot: ProviderSnapshot, now: Date, labels: Record<string, string>): string {
+  const name = snapshot.provider.startsWith(CLAUDE_ACCOUNT_PREFIX)
+    ? snapshot.provider.slice(CLAUDE_ACCOUNT_PREFIX.length)
+    : snapshot.provider;
+  const label = Object.hasOwn(labels, name) ? labels[name]! : name;
   if (snapshot.provider === "kataleptic") {
-    return snapshot.spendUsd === undefined ? "kataleptic n/a" : `kataleptic $${snapshot.spendUsd.toFixed(2)} today`;
+    return snapshot.spendUsd === undefined ? `${label} n/a` : `${label} ${formatUsd(snapshot.spendUsd)}`;
   }
   const weekly = snapshot.windows.find((window) => window.label === WEEKLY_LABEL);
-  if (!weekly) return `${snapshot.provider} ${WEEKLY_LABEL} n/a`;
-  return `${snapshot.provider} ${WEEKLY_LABEL} ${formatBar(weekly.usedPercent)} ${Math.round(weekly.usedPercent)}%${formatReset(weekly.resetsAt, now)}`;
+  if (!weekly) return `${label} n/a`;
+  return `${label} ${fillGlyph(weekly.usedPercent)}${Math.round(weekly.usedPercent)}%${formatReset(weekly.resetsAt, now)}`;
 }
 
 /** One status line with every provider's weekly quota; Herdr shows only the last line of output. */
-export function statusLine(snapshots: ProviderSnapshot[], now: Date): string {
+export function statusLine(snapshots: ProviderSnapshot[], now: Date, labels: Record<string, string> = {}): string {
   if (snapshots.length === 0) return "quota n/a";
-  return snapshots.map((snapshot) => formatProvider(snapshot, now)).join("  ");
+  return snapshots.map((snapshot) => formatProvider(snapshot, now, labels)).join("  ");
 }

@@ -13,6 +13,20 @@ key_command = ""
 claude = true
 codex = true
 
+# Claude subscriptions via long-lived `claude setup-token` tokens, in display order:
+# name = shell command that prints the token. When any is set, they replace the saved
+# Claude Code login, and each refresh spends a one-token request per account (see README).
+[claude_tokens]
+# hello = "qsecret 'Claude Oauth token - hello@example.com' credential"
+# second = "qsecret 'Claude Oauth token - second@example.com' credential"
+
+# Status-line label per provider (claude, codex, kataleptic) or Claude account name.
+[labels]
+# hello = "🦀1"
+# second = "🦀2"
+# codex = "🤖"
+# kataleptic = "🄺"
+
 # Show the quota in the Herdr tab bar by adding this to ~/.config/herdr/config.toml:
 #
 # [ui]
