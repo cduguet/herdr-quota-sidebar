@@ -205,6 +205,9 @@ function usagePlan(credentials: ClaudeCredentials): string | undefined {
  */
 const PROBE_MODEL = "claude-haiku-4-5";
 
+/** Token accounts get `claude:<name>` ids so a name like `codex` never collides with a provider. */
+export const CLAUDE_ACCOUNT_PREFIX = "claude:";
+
 const HEADER_WINDOWS: Array<[key: string, label: string]> = [
   ["5h", "5h"],
   ["7d", "wk"],
@@ -229,7 +232,7 @@ export function windowsFromRateLimitHeaders(headers: Headers): Window[] {
 /** Quota of one Claude subscription, read with a long-lived token printed by `tokenCommand`. */
 export async function fetchClaudeToken(name: string, tokenCommand: string): Promise<ProviderSnapshot> {
   const fetchedAt = new Date();
-  const base = { provider: name, label: `Claude ${name}`, fetchedAt };
+  const base = { provider: `${CLAUDE_ACCOUNT_PREFIX}${name}`, label: `Claude ${name}`, fetchedAt };
   try {
     const token = await readSecret(tokenCommand, `claude_tokens.${name}`);
     const response = await fetch("https://api.anthropic.com/v1/messages", {

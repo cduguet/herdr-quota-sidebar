@@ -106,6 +106,7 @@ only the entry name.
 `[claude_tokens]` lets you watch several Claude subscriptions without being logged in to any of
 them. Each entry is a name and a shell command that prints that subscription's `claude setup-token`
 token, for example from a password manager. Tokens are read on every refresh and kept only in memory.
+`[labels]` entries match account names; `labels.claude` applies only to the saved-login entry.
 
 These tokens are inference-only: Anthropic's
 [authentication documentation](https://code.claude.com/docs/en/authentication#generate-a-long-lived-token)

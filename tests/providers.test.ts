@@ -153,7 +153,7 @@ describe("loadConfig", () => {
       refreshMinutes: 9,
       providers: { claude: false, codex: true },
       kataleptic: { keyCommand: "qsecret 'kataleptic - beast' credential" },
-      claudeTokens: { hello: "qsecret 'Claude token - a' credential", second: "cat ~/token" },
+      claudeTokens: { hello: "qsecret 'Claude token #1' credential", "x@y.z": "cat ~/my\\ token" },
       labels: { hello: "🦀1", codex: "🤖" },
     };
     await Bun.write(path, serializeConfig(custom));
@@ -164,10 +164,33 @@ describe("loadConfig", () => {
 test("loadConfig keeps claude_tokens in file order and ignores non-strings", async () => {
   const dir = mkdtempSync(join(tmpdir(), "quota-config-"));
   const path = join(dir, "config.toml");
-  await Bun.write(path, ["[claude_tokens]", 'zeta = "cmd z"', 'alpha = "cmd a"', "bad = 3", "", "[labels]", 'zeta = "🦀1"'].join("\n"));
+  await Bun.write(
+    path,
+    [
+      "[claude_tokens]",
+      'zeta = "cmd z"',
+      `"a@b.c" = "qsecret 'Token #1' credential" # trailing comment`,
+      'esc = "cat ~/my\\\\ token"',
+      "bad = 3",
+      "",
+      "[labels]",
+      'zeta = "C #1"',
+    ].join("\n"),
+  );
   const config = await loadConfig(path);
-  expect(Object.entries(config.claudeTokens)).toEqual([["zeta", "cmd z"], ["alpha", "cmd a"]]);
-  expect(config.labels).toEqual({ zeta: "🦀1" });
+  expect(Object.entries(config.claudeTokens)).toEqual([
+    ["zeta", "cmd z"],
+    ["a@b.c", "qsecret 'Token #1' credential"],
+    ["esc", "cat ~/my\\ token"],
+  ]);
+  expect(config.labels).toEqual({ zeta: "C #1" });
+});
+
+test("loadConfig names the file when the TOML is invalid", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "quota-config-"));
+  const path = join(dir, "config.toml");
+  await Bun.write(path, "[claude_tokens\nx = ");
+  await expect(loadConfig(path)).rejects.toThrow(path);
 });
 
 describe("spendToday", () => {
@@ -232,10 +255,17 @@ describe("statusLine", () => {
   });
 
   test("uses configured labels for providers and Claude accounts", () => {
-    const second = { ...claude, provider: "second", windows: [{ label: "wk", usedPercent: 90, resetsAt: new Date(NOW.getTime() + 7_200_000) }] };
+    const second = { ...claude, provider: "claude:second", windows: [{ label: "wk", usedPercent: 90, resetsAt: new Date(NOW.getTime() + 7_200_000) }] };
     const kataleptic = { provider: "kataleptic", label: "Kataleptic", windows: [], spendUsd: 0, fetchedAt: NOW };
     const labels = { claude: "🦀1", second: "🦀2", codex: "🤖", kataleptic: "🄺" };
     expect(statusLine([claude, second, codex, kataleptic], NOW, labels)).toBe("🦀1 ◑46% 3d  🦀2 ●90% 2h  🤖 ○10% 7d  🄺 $0.00");
+  });
+
+  test("an account named after a provider or Object member renders as an account", () => {
+    const named = (provider: string) => ({ ...claude, provider });
+    expect(statusLine([named("claude:kataleptic"), named("claude:constructor")], NOW)).toBe(
+      "kataleptic ◑46% 3d  constructor ◑46% 3d",
+    );
   });
 
   test("reports n/a before the first snapshot", () => {

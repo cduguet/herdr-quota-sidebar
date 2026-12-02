@@ -2,47 +2,6 @@ import { isRecord, stringField } from "./guards.ts";
 import type { Config } from "./types.ts";
 import { DEFAULT_CONFIG } from "./types.ts";
 
-function parseToml(text: string): Record<string, unknown> {
-  const root: Record<string, unknown> = {};
-  let table: Record<string, unknown> = root;
-  for (const rawLine of text.split("\n")) {
-    const line = rawLine.replace(/(^|\s)#.*$/, "").trim();
-    if (!line) continue;
-    const section = line.match(/^\[([^\]]+)\]$/);
-    if (section) {
-      const path = section[1]!.split(".").map((part) => part.trim().replace(/^"|"$/g, ""));
-      let cursor = root;
-      for (const key of path) {
-        const next = cursor[key];
-        if (typeof next !== "object" || next === null) {
-          cursor[key] = {};
-        }
-        cursor = cursor[key] as Record<string, unknown>;
-      }
-      table = cursor;
-      continue;
-    }
-    const entry = line.match(/^([A-Za-z0-9_-]+)\s*=\s*(.+)$/);
-    if (!entry) continue;
-    const [, key, rawValue] = entry;
-    table[key!] = coerce(rawValue!);
-  }
-  return root;
-}
-
-function coerce(raw: string): unknown {
-  const value = raw.trim();
-  if (value === "true") return true;
-  if (value === "false") return false;
-  if (/^-?\d+$/.test(value)) return Number.parseInt(value, 10);
-  if (/^-?\d*\.\d+$/.test(value)) return Number.parseFloat(value);
-  const quoted = value.match(/^"(.*)"$/);
-  if (quoted) return quoted[1]!.replace(/\\"/g, '"');
-  const single = value.match(/^'(.*)'$/);
-  if (single) return single[1]!;
-  return value;
-}
-
 function bool(value: unknown, fallback: boolean): boolean {
   return typeof value === "boolean" ? value : fallback;
 }
@@ -67,7 +26,12 @@ export async function loadConfig(path: string): Promise<Config> {
   const config: Config = structuredClone(DEFAULT_CONFIG);
   const file = Bun.file(path);
   if (!(await file.exists())) return config;
-  const parsed = parseToml(await file.text());
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = Bun.TOML.parse(await file.text()) as Record<string, unknown>;
+  } catch (error) {
+    throw new Error(`invalid TOML in ${path}: ${error instanceof Error ? error.message : String(error)}`);
+  }
 
   const providers = parsed.providers as Record<string, unknown> | undefined;
   if (providers) {
@@ -81,8 +45,12 @@ export async function loadConfig(path: string): Promise<Config> {
   return config;
 }
 
+/** TOML lines for a string table; JSON string syntax is valid TOML basic-string syntax. */
 function table(entries: Record<string, string>): string[] {
-  return Object.entries(entries).map(([key, value]) => `${key} = ${JSON.stringify(value)}`);
+  return Object.entries(entries).map(([key, value]) => {
+    const name = /^[A-Za-z0-9_-]+$/.test(key) ? key : JSON.stringify(key);
+    return `${name} = ${JSON.stringify(value)}`;
+  });
 }
 
 export function serializeConfig(config: Config): string {

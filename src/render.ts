@@ -1,3 +1,4 @@
+import { CLAUDE_ACCOUNT_PREFIX } from "./providers/claude.ts";
 import type { ProviderSnapshot, Window } from "./types.ts";
 
 /** The only window shown. Both providers' weekly windows are labelled this. */
@@ -38,7 +39,10 @@ export function headroom(snapshot: ProviderSnapshot): Window | undefined {
 
 /** `claude ◑46% 3d`, `kataleptic $271`, or `<label> n/a`; `labels` renames providers and accounts. */
 function formatProvider(snapshot: ProviderSnapshot, now: Date, labels: Record<string, string>): string {
-  const label = labels[snapshot.provider] ?? snapshot.provider;
+  const name = snapshot.provider.startsWith(CLAUDE_ACCOUNT_PREFIX)
+    ? snapshot.provider.slice(CLAUDE_ACCOUNT_PREFIX.length)
+    : snapshot.provider;
+  const label = Object.hasOwn(labels, name) ? labels[name]! : name;
   if (snapshot.provider === "kataleptic") {
     return snapshot.spendUsd === undefined ? `${label} n/a` : `${label} ${formatUsd(snapshot.spendUsd)}`;
   }
