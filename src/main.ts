@@ -46,7 +46,7 @@ async function main(): Promise<void> {
   if (command === "line") {
     // Run by Herdr's tab bar on an interval; refreshes only when the cache is older than refresh_minutes.
     const state = await refresh({ config, statePath: statePath(), force: false });
-    process.stdout.write(`${statusLine(state.snapshots, new Date())}\n`);
+    process.stdout.write(`${statusLine(state.snapshots, new Date(), config.labels)}\n`);
     return;
   }
 

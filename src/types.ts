@@ -23,11 +23,20 @@ export type Config = {
   };
   /** Shell command that prints the Kataleptic API key; the provider is off while empty. */
   kataleptic: { keyCommand: string };
+  /**
+   * Claude subscriptions read through long-lived (`claude setup-token`) tokens: account name ->
+   * shell command that prints the token. When non-empty it replaces the saved Claude Code login.
+   */
+  claudeTokens: Record<string, string>;
+  /** Status-line label per provider or Claude account name; defaults to the name itself. */
+  labels: Record<string, string>;
   refreshMinutes: number;
 };
 
 export const DEFAULT_CONFIG: Config = {
   providers: { claude: true, codex: true },
   kataleptic: { keyCommand: "" },
+  claudeTokens: {},
+  labels: {},
   refreshMinutes: 5,
 };

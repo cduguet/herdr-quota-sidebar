@@ -1,4 +1,5 @@
 import { isRecord, numberField, parseJson } from "../guards.ts";
+import { readSecret } from "../secret.ts";
 import type { ProviderSnapshot, Window } from "../types.ts";
 
 const CLAUDE_KEYCHAIN_SERVICE = "Claude Code-credentials";
@@ -194,5 +195,65 @@ function usagePlan(credentials: ClaudeCredentials): string | undefined {
     return claims.subscriptionType;
   } catch {
     return undefined;
+  }
+}
+/**
+ * Long-lived `claude setup-token` tokens carry only `user:inference`, so they cannot read
+ * /api/oauth/usage (it requires `user:profile`). Every model response does carry the
+ * subscription's unified rate-limit headers, the same ones Claude Code reads for /usage, so a
+ * one-token request on the smallest model is the cheapest way to read quota with such a token.
+ */
+const PROBE_MODEL = "claude-haiku-4-5";
+
+const HEADER_WINDOWS: Array<[key: string, label: string]> = [
+  ["5h", "5h"],
+  ["7d", "wk"],
+];
+
+export function windowsFromRateLimitHeaders(headers: Headers): Window[] {
+  const windows: Window[] = [];
+  for (const [key, label] of HEADER_WINDOWS) {
+    const utilization = Number.parseFloat(headers.get(`anthropic-ratelimit-unified-${key}-utilization`) ?? "");
+    if (!Number.isFinite(utilization)) continue;
+    const reset = Number.parseInt(headers.get(`anthropic-ratelimit-unified-${key}-reset`) ?? "", 10);
+    windows.push({
+      label,
+      usedPercent: Math.max(0, Math.min(100, utilization * 100)),
+      resetsAt: Number.isFinite(reset) ? new Date(reset * 1000) : undefined,
+    });
+  }
+  if (windows.length === 0) throw new Error("response carried no quota headers");
+  return windows;
+}
+
+/** Quota of one Claude subscription, read with a long-lived token printed by `tokenCommand`. */
+export async function fetchClaudeToken(name: string, tokenCommand: string): Promise<ProviderSnapshot> {
+  const fetchedAt = new Date();
+  const base = { provider: name, label: `Claude ${name}`, fetchedAt };
+  try {
+    const token = await readSecret(tokenCommand, `claude_tokens.${name}`);
+    const response = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+        "anthropic-version": "2023-06-01",
+        "anthropic-beta": "oauth-2025-04-20",
+        "user-agent": "herdr-quota-sidebar",
+      },
+      body: JSON.stringify({ model: PROBE_MODEL, max_tokens: 1, messages: [{ role: "user", content: "." }] }),
+      signal: AbortSignal.timeout(15000),
+    });
+    await response.body?.cancel();
+    if (response.status === 401 || response.status === 403) throw new Error(`unauthorized (${response.status})`);
+    // An exhausted subscription answers 429 but still reports its windows, so read headers first.
+    try {
+      return { ...base, windows: windowsFromRateLimitHeaders(response.headers) };
+    } catch (error) {
+      if (!response.ok) throw new Error(`quota probe failed: ${response.status}`);
+      throw error;
+    }
+  } catch (error) {
+    return { ...base, windows: [], error: error instanceof Error ? error.message : String(error) };
   }
 }

@@ -2,11 +2,11 @@ id = "community.quota-sidebar"
 
 name = "Quota Sidebar"
 
-version = "0.2.0"
+version = "0.3.0"
 
 min_herdr_version = "0.7.0"
 
-description = "Show the weekly Claude and Codex subscription quota in the Herdr tab bar"
+description = "Show the weekly quota of your Claude subscriptions and Codex in the Herdr tab bar"
 
 platforms = ["linux", "macos"]
 

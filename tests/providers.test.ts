@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { windowsFromClaudeUsage } from "../src/providers/claude.ts";
+import { windowsFromClaudeUsage, windowsFromRateLimitHeaders } from "../src/providers/claude.ts";
 import { spendToday } from "../src/providers/kataleptic.ts";
 import { parseCodexAuth, windowsFromCodexUsage } from "../src/providers/codex.ts";
 import { loadConfig, serializeConfig } from "../src/config.ts";
 import { DEFAULT_CONFIG } from "../src/types.ts";
-import { formatBar, formatWindow, statusLine } from "../src/render.ts";
+import { formatWindow, fillGlyph, statusLine } from "../src/render.ts";
 import { loadState, saveState } from "../src/state.ts";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -47,6 +47,28 @@ describe("windowsFromClaudeUsage", () => {
 
   test("throws when nothing recognizable is present", () => {
     expect(() => windowsFromClaudeUsage({ unexpected: { utilization: 1 } })).toThrow();
+  });
+});
+
+describe("windowsFromRateLimitHeaders", () => {
+  test("reads weekly and 5h utilization fractions and epoch resets", () => {
+    const windows = windowsFromRateLimitHeaders(
+      new Headers({
+        "anthropic-ratelimit-unified-7d-utilization": "0.45",
+        "anthropic-ratelimit-unified-7d-reset": "1796587200",
+        "anthropic-ratelimit-unified-5h-utilization": "1.2",
+      }),
+    );
+    expect(windows.map((w) => [w.label, w.usedPercent])).toEqual([
+      ["5h", 100],
+      ["wk", 45],
+    ]);
+    expect(windows[1]!.resetsAt?.getTime()).toBe(1_796_587_200_000);
+    expect(windows[0]!.resetsAt).toBeUndefined();
+  });
+
+  test("throws when the response carries no quota headers", () => {
+    expect(() => windowsFromRateLimitHeaders(new Headers({ "anthropic-ratelimit-unified-status": "allowed" }))).toThrow();
   });
 });
 
@@ -131,10 +153,21 @@ describe("loadConfig", () => {
       refreshMinutes: 9,
       providers: { claude: false, codex: true },
       kataleptic: { keyCommand: "qsecret 'kataleptic - beast' credential" },
+      claudeTokens: { hello: "qsecret 'Claude token - a' credential", second: "cat ~/token" },
+      labels: { hello: "🦀1", codex: "🤖" },
     };
     await Bun.write(path, serializeConfig(custom));
     expect(await loadConfig(path)).toEqual(custom);
   });
+});
+
+test("loadConfig keeps claude_tokens in file order and ignores non-strings", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "quota-config-"));
+  const path = join(dir, "config.toml");
+  await Bun.write(path, ["[claude_tokens]", 'zeta = "cmd z"', 'alpha = "cmd a"', "bad = 3", "", "[labels]", 'zeta = "🦀1"'].join("\n"));
+  const config = await loadConfig(path);
+  expect(Object.entries(config.claudeTokens)).toEqual([["zeta", "cmd z"], ["alpha", "cmd a"]]);
+  expect(config.labels).toEqual({ zeta: "🦀1" });
 });
 
 describe("spendToday", () => {
@@ -178,23 +211,31 @@ describe("statusLine", () => {
   };
 
   test("shows each provider's weekly bar by lowercase name and ignores other windows", () => {
-    expect(statusLine([claude, codex], NOW)).toBe("claude wk ████░░░░ 46% 3d  codex wk █░░░░░░░ 10% 7d");
+    expect(statusLine([claude, codex], NOW)).toBe("claude ◑46% 3d  codex ○10% 7d");
   });
 
   test("marks a provider with no weekly window as n/a", () => {
     expect(statusLine([{ ...claude, windows: [{ label: "5h", usedPercent: 30 }] }, codex], NOW)).toBe(
-      "claude wk n/a  codex wk █░░░░░░░ 10% 7d",
+      "claude n/a  codex ○10% 7d",
     );
   });
 
   test("keeps the cached weekly bar when a refresh failed", () => {
-    expect(statusLine([{ ...codex, error: "stale: boom" }], NOW)).toBe("codex wk █░░░░░░░ 10% 7d");
+    expect(statusLine([{ ...codex, error: "stale: boom" }], NOW)).toBe("codex ○10% 7d");
   });
 
   test("appends today's Kataleptic spend", () => {
     const kataleptic = { provider: "kataleptic", label: "Kataleptic", windows: [], spendUsd: 271.4237, fetchedAt: NOW };
-    expect(statusLine([codex, kataleptic], NOW)).toBe("codex wk █░░░░░░░ 10% 7d  kataleptic $271.42 today");
+    expect(statusLine([codex, kataleptic], NOW)).toBe("codex ○10% 7d  kataleptic $271");
+    expect(statusLine([{ ...kataleptic, spendUsd: 4.5 }], NOW)).toBe("kataleptic $4.50");
     expect(statusLine([{ ...kataleptic, spendUsd: undefined, error: "unauthorized (401)" }], NOW)).toBe("kataleptic n/a");
+  });
+
+  test("uses configured labels for providers and Claude accounts", () => {
+    const second = { ...claude, provider: "second", windows: [{ label: "wk", usedPercent: 90, resetsAt: new Date(NOW.getTime() + 7_200_000) }] };
+    const kataleptic = { provider: "kataleptic", label: "Kataleptic", windows: [], spendUsd: 0, fetchedAt: NOW };
+    const labels = { claude: "🦀1", second: "🦀2", codex: "🤖", kataleptic: "🄺" };
+    expect(statusLine([claude, second, codex, kataleptic], NOW, labels)).toBe("🦀1 ◑46% 3d  🦀2 ●90% 2h  🤖 ○10% 7d  🄺 $0.00");
   });
 
   test("reports n/a before the first snapshot", () => {
@@ -207,13 +248,10 @@ describe("statusLine", () => {
   });
 });
 
-describe("formatBar", () => {
-  test("fills proportionally and clamps out-of-range input", () => {
-    expect(formatBar(0)).toBe("░░░░░░░░");
-    expect(formatBar(50)).toBe("████░░░░");
-    expect(formatBar(100)).toBe("████████");
-    expect(formatBar(250)).toBe("████████");
-    expect(formatBar(-5)).toBe("░░░░░░░░");
+describe("fillGlyph", () => {
+  test("fills in quarters and clamps out-of-range input", () => {
+    expect([-5, 0, 12, 13, 46, 62, 88, 100, 250].map(fillGlyph)).toEqual(["○", "○", "○", "◔", "◑", "◑", "●", "●", "●"]);
+    expect(fillGlyph(70)).toBe("◕");
   });
 });
 

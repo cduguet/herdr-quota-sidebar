@@ -1,4 +1,4 @@
-import { fetchClaude } from "./providers/claude.ts";
+import { fetchClaude, fetchClaudeToken } from "./providers/claude.ts";
 import { fetchCodex } from "./providers/codex.ts";
 import { fetchKataleptic } from "./providers/kataleptic.ts";
 import { loadState, saveState, type PluginState } from "./state.ts";
@@ -28,11 +28,16 @@ export function mergeSnapshots(fresh: ProviderSnapshot[], previous: ProviderSnap
 }
 
 async function collect(config: Config, previous: ProviderSnapshot[]): Promise<ProviderSnapshot[]> {
-  const fresh: ProviderSnapshot[] = [];
-  if (config.providers.claude) fresh.push(await fetchClaude());
-  if (config.providers.codex) fresh.push(await fetchCodex(codexHome()));
-  if (config.kataleptic.keyCommand) fresh.push(await fetchKataleptic(config.kataleptic.keyCommand));
-  return mergeSnapshots(fresh, previous);
+  const jobs: Array<Promise<ProviderSnapshot>> = [];
+  if (config.providers.claude) {
+    const accounts = Object.entries(config.claudeTokens);
+    if (accounts.length === 0) jobs.push(fetchClaude());
+    for (const [name, command] of accounts) jobs.push(fetchClaudeToken(name, command));
+  }
+  if (config.providers.codex) jobs.push(fetchCodex(codexHome()));
+  if (config.kataleptic.keyCommand) jobs.push(fetchKataleptic(config.kataleptic.keyCommand));
+  // In parallel, so several accounts still fit inside the tab bar command's timeout.
+  return mergeSnapshots(await Promise.all(jobs), previous);
 }
 
 /** Refreshes the cached snapshots unless they are younger than `refresh_minutes` (and not forced). */
