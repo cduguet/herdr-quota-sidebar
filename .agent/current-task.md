@@ -1,17 +1,15 @@
-# Claude token accounts and compact status line
+# Terminal dashboard (`dash`)
 
-- Outcome: watch several Claude subscriptions through long-lived `claude setup-token` tokens
-  (no saved login needed) and shrink the tab-bar line.
+- Outcome: a full-screen, self-refreshing usage and agents view for a Herdr tab, readable on a
+  phone, where the tab bar is not visible.
 - Owner: PR author (Claude Code), for the owner.
-- State: implemented on `feature/claude-token-accounts`; PR to `main` under review.
+- State: implemented on `feature/dashboard`; PR to `main` under review.
 - Blockers: none.
-- Next action: review, merge, then bump the agent-config pin (`deployment/herdr-quota/source.json`).
+- Next action: review, merge, `git pull` the linked checkout at ~/projects/fun/herdr-quota-sidebar,
+  then bump the agent-config pin (`deployment/herdr-quota/source.json`, still at fcbffed).
 
 ## Decision
 
-The owner chose (2026-12-02) to read quota for setup-tokens from the
-`anthropic-ratelimit-unified-*` headers of a one-token Haiku request, reversing the
-documentation-only choice of PR #1. Setup-tokens are inference-only and get 403
-(`user:profile`) from /api/oauth/usage; the saved-login path stays the default when
-`[claude_tokens]` is empty. The status line uses configurable labels and a one-character
-quarter-fill gauge (○ ◔ ◑ ◕ ●); Herdr strips ANSI colour, so the line has none.
+The dashboard reads the same snapshot cache as the tab bar and refetches only when it is older
+than `refresh_minutes`, so it adds no quota probes of its own. Agent data comes from the
+`herdr agent list` / `herdr workspace list` JSON; failures there are shown, never fatal.
