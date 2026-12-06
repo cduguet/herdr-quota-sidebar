@@ -59,8 +59,11 @@ export function renderDashboard(input: DashInput): string[] {
   for (const snapshot of input.snapshots) {
     const name = displayName(snapshot, labels);
     const head = name === displayName(snapshot, {}) ? snapshot.label : `${name} ${snapshot.label}`;
-    const plan = snapshot.plan ? paint("2", ` · ${snapshot.plan}`) : "";
-    lines.push("", `${paint("1", clip(head, width - 2))}${plan}`);
+    // Keep a column or two of slack: emoji labels are two columns wide but count as one here.
+    const headText = clip(head, width - 3);
+    const room = width - 3 - [...headText].length;
+    const plan = snapshot.plan && room > 3 ? paint("2", clip(` · ${snapshot.plan}`, room)) : "";
+    lines.push("", `${paint("1", headText)}${plan}`);
     if (snapshot.spendUsd !== undefined) {
       lines.push(`   ${paint("1", formatUsd(snapshot.spendUsd))} ${paint("2", "today (UTC day)")}`);
     }
@@ -103,7 +106,7 @@ export function renderDashboard(input: DashInput): string[] {
       const marker = workspace.focused ? "›" : " ";
       const status = workspace.status === "unknown" ? "" : ` ${workspace.status}`;
       const tail = paint("2", ` ${workspace.tabs}t${status}`);
-      lines.push(`${marker}${String(workspace.number).padStart(2)} ${clip(workspace.label, width - 16)}${tail}`);
+      lines.push(`${marker}${String(workspace.number).padStart(2)} ${clip(workspace.label, width - 18)}${tail}`);
     }
   }
   lines.push("", paint("2", "r refresh · q quit"));
@@ -134,6 +137,22 @@ export async function runDashboard(config: Config, statePath: string, intervalMs
     out.write(`\x1b[H${shown.map((line) => `${line}\x1b[K`).join("\n")}\x1b[J`);
   };
 
+  let restored = true;
+  const restore = () => {
+    if (restored) return;
+    restored = true;
+    if (process.stdin.isTTY) process.stdin.setRawMode(false);
+    out.write("\x1b[?25h\x1b[?1049l");
+  };
+  // Leave the user's terminal usable whatever ends the process.
+  process.on("exit", restore);
+  const fail = (error: unknown) => {
+    restore();
+    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    process.exit(1);
+  };
+  const quit = () => process.exit(0);
+
   const refreshQuota = async (force: boolean) => {
     if (refreshing) return;
     refreshing = true;
@@ -151,30 +170,45 @@ export async function runDashboard(config: Config, statePath: string, intervalMs
   const tick = async () => {
     // Re-read the cache each tick: the tab bar's `line` command may have refreshed it.
     state = loadState(statePath);
-    if (Date.now() - state.publishedAt >= config.refreshMinutes * 60_000) void refreshQuota(false);
+    if (Date.now() - state.publishedAt >= config.refreshMinutes * 60_000) refreshQuota(false).catch(fail);
     herdr = await readHerdr();
     draw();
   };
 
-  const quit = () => {
-    out.write("\x1b[?25h\x1b[?1049l");
-    process.exit(0);
+  // The next tick is scheduled only after this one ends, so a slow herdr never overlaps itself.
+  const loop = () => {
+    tick()
+      .then(() => setTimeout(loop, intervalMs))
+      .catch(fail);
   };
 
-  out.write("\x1b[?1049h\x1b[?25l");
-  process.on("SIGINT", quit);
-  process.on("SIGTERM", quit);
-  process.on("SIGWINCH", draw);
-  if (process.stdin.isTTY) {
-    process.stdin.setRawMode(true);
-    process.stdin.resume();
-    process.stdin.on("data", (data: Buffer) => {
-      const key = data.toString();
-      if (key === "q" || key === "\x03") quit();
-      if (key === "r") void refreshQuota(true);
+  try {
+    restored = false;
+    out.write("\x1b[?1049h\x1b[?25l");
+    process.on("SIGINT", quit);
+    process.on("SIGTERM", quit);
+    process.on("SIGHUP", quit);
+    process.on("SIGWINCH", () => {
+      try {
+        draw();
+      } catch (error) {
+        fail(error);
+      }
     });
+    if (process.stdin.isTTY) {
+      process.stdin.setRawMode(true);
+      process.stdin.resume();
+      process.stdin.on("data", (data: Buffer) => {
+        // A slow link can deliver several key presses in one chunk.
+        for (const key of data.toString()) {
+          if (key === "q" || key === "\x03") quit();
+          if (key === "r") refreshQuota(true).catch(fail);
+        }
+      });
+    }
+  } catch (error) {
+    fail(error);
   }
-  await tick();
-  setInterval(() => void tick(), intervalMs);
+  loop();
   return new Promise<never>(() => {});
 }

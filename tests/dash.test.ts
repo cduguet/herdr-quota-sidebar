@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { ago, bar, clip, renderDashboard } from "../src/dash.ts";
-import { parseAgents, parseWorkspaces } from "../src/herdr.ts";
+import { clean, parseAgents, parseWorkspaces } from "../src/herdr.ts";
 import type { ProviderSnapshot } from "../src/types.ts";
 
 const now = new Date("2026-12-07T12:00:00Z");
@@ -40,6 +40,12 @@ describe("herdr parsing", () => {
       { workspace: "IT", agent: "claude", status: "working", title: "Herdr core migration" },
       { workspace: "wX", agent: "codex", status: "unknown", title: "" },
     ]);
+  });
+
+  test("drops control characters from herdr text", () => {
+    expect(clean("ok\x1b[2J\rtitle\u009b")).toBe("ok[2Jtitle");
+    const [agent] = parseAgents({ result: { agents: [{ agent: "claude", terminal_title_stripped: "a\x07b" }] } }, {});
+    expect(agent!.title).toBe("ab");
   });
 
   test("tolerates unexpected documents", () => {
@@ -117,6 +123,27 @@ describe("renderDashboard", () => {
   test("fits a phone-width screen without colour codes", () => {
     for (const line of lines) expect([...line].length).toBeLessThanOrEqual(44);
     expect(text).not.toContain("\x1b[");
+  });
+
+  test("keeps long headings, plans and workspace rows inside the width", () => {
+    const narrow = renderDashboard({
+      snapshots: [
+        { provider: "claude:hello", label: "Claude hello", windows: [], plan: "max_20x", fetchedAt: now },
+      ],
+      herdr: {
+        agents: [],
+        workspaces: [
+          { number: 123, label: "a-very-long-workspace-name-indeed", status: "working", tabs: 12, focused: false },
+        ],
+      },
+      labels: { hello: "🦀1" },
+      refreshing: false,
+      now,
+      width: 40,
+      color: false,
+    });
+    // Emoji count as one code point but take two columns, so allow one column of slack.
+    for (const line of narrow) expect([...line].length).toBeLessThanOrEqual(39);
   });
 
   test("reports a missing herdr without failing", () => {

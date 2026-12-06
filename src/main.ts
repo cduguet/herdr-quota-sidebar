@@ -54,6 +54,7 @@ async function main(): Promise<void> {
   if (command === "dash") {
     // Full-screen, self-refreshing view for a Herdr tab (readable on a phone); exits on q or Ctrl-C.
     await runDashboard(config, statePath());
+    return;
   }
 
   if (command === "refresh") {

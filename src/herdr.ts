@@ -21,6 +21,11 @@ export type HerdrView = {
   error?: string;
 };
 
+/** Herdr strings reach the terminal as-is; drop control characters so they can't move the cursor. */
+export function clean(text: string): string {
+  return text.replace(/[\u0000-\u001f\u007f-\u009f]/g, "");
+}
+
 function resultList(document: unknown, key: string): unknown[] {
   if (!isRecord(document) || !isRecord(document.result)) return [];
   const list = document.result[key];
@@ -35,8 +40,8 @@ export function parseWorkspaces(document: unknown): HerdrWorkspace[] {
     return [
       {
         number: numberField(entry, "number") ?? 0,
-        label,
-        status: stringField(entry, "agent_status") ?? "unknown",
+        label: clean(label),
+        status: clean(stringField(entry, "agent_status") ?? "unknown"),
         tabs: numberField(entry, "tab_count") ?? 0,
         focused: booleanField(entry, "focused") ?? false,
       },
@@ -52,10 +57,10 @@ export function parseAgents(document: unknown, workspaceIds: Record<string, stri
     const workspaceId = stringField(entry, "workspace_id") ?? "";
     return [
       {
-        workspace: workspaceIds[workspaceId] ?? workspaceId,
-        agent,
-        status: stringField(entry, "agent_status") ?? "unknown",
-        title: stringField(entry, "terminal_title_stripped") ?? "",
+        workspace: clean(workspaceIds[workspaceId] ?? workspaceId),
+        agent: clean(agent),
+        status: clean(stringField(entry, "agent_status") ?? "unknown"),
+        title: clean(stringField(entry, "terminal_title_stripped") ?? ""),
       },
     ];
   });
@@ -72,19 +77,23 @@ async function herdrJson(args: string[]): Promise<unknown> {
 
 /** What the local Herdr server reports; never throws, so the dashboard keeps drawing without it. */
 export async function readHerdr(): Promise<HerdrView> {
-  try {
-    const [workspaceDoc, agentDoc] = await Promise.all([
-      herdrJson(["workspace", "list"]),
-      herdrJson(["agent", "list"]),
-    ]);
-    const workspaceIds: Record<string, string> = {};
-    for (const entry of resultList(workspaceDoc, "workspaces")) {
-      const id = stringField(entry, "workspace_id");
-      const label = stringField(entry, "label");
-      if (id !== undefined && label !== undefined) workspaceIds[id] = label;
-    }
-    return { workspaces: parseWorkspaces(workspaceDoc), agents: parseAgents(agentDoc, workspaceIds) };
-  } catch (error) {
-    return { agents: [], workspaces: [], error: error instanceof Error ? error.message : String(error) };
+  const [workspaceResult, agentResult] = await Promise.allSettled([
+    herdrJson(["workspace", "list"]),
+    herdrJson(["agent", "list"]),
+  ]);
+  const workspaceDoc = workspaceResult.status === "fulfilled" ? workspaceResult.value : undefined;
+  const workspaceIds: Record<string, string> = {};
+  for (const entry of resultList(workspaceDoc, "workspaces")) {
+    const id = stringField(entry, "workspace_id");
+    const label = stringField(entry, "label");
+    if (id !== undefined && label !== undefined) workspaceIds[id] = label;
   }
+  // Show whichever half worked; report the first failure.
+  const failed = [workspaceResult, agentResult].find((result) => result.status === "rejected");
+  const reason = failed?.status === "rejected" ? failed.reason : undefined;
+  return {
+    workspaces: parseWorkspaces(workspaceDoc),
+    agents: agentResult.status === "fulfilled" ? parseAgents(agentResult.value, workspaceIds) : [],
+    error: reason === undefined ? undefined : reason instanceof Error ? reason.message : String(reason),
+  };
 }
