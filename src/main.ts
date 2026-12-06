@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { loadConfig } from "./config.ts";
+import { runDashboard } from "./dash.ts";
 import { refresh } from "./refresh.ts";
 import { formatWindow, headroom, statusLine } from "./render.ts";
 import { loadState } from "./state.ts";
@@ -50,6 +51,12 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (command === "dash") {
+    // Full-screen, self-refreshing view for a Herdr tab (readable on a phone); exits on q or Ctrl-C.
+    await runDashboard(config, statePath());
+    return;
+  }
+
   if (command === "refresh") {
     const state = await refresh({ config, statePath: statePath(), force: true });
     for (const snapshot of state.snapshots) {
@@ -58,7 +65,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  throw new Error(`unknown command "${command}"; expected line, show, or refresh`);
+  throw new Error(`unknown command "${command}"; expected line, show, refresh, or dash`);
 }
 
 try {

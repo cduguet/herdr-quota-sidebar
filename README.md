@@ -56,6 +56,24 @@ Commands:
 | `line` | refresh if stale, print the status line (what the tab bar runs) |
 | `refresh` | force a refresh and print each provider's windows (`herdr plugin action invoke refresh --plugin community.quota-sidebar`) |
 | `show` | print the cached snapshot (`prefix+shift+q`) |
+| `dash` | full-screen dashboard that keeps itself up to date (`r` refreshes now, `q` quits) |
+
+## Dashboard
+
+The tab bar is hidden on narrow screens, so on a phone you can't see it. `dash` is a full-screen
+view to leave running in a Herdr tab and open from any client, phone included:
+
+```sh
+bun run /path/to/herdr-quota-sidebar/src/main.ts dash
+```
+
+It shows every window of every account (the tab bar shows only the weekly one) as a bar with its
+reset time, today's Kataleptic spend, the agents Herdr has detected with their status and title,
+and your workspaces. It is laid out for a screen about 40 columns wide and redraws every
+10 seconds. Quota comes from the same cache as the tab bar, so it adds no requests of its own: it
+refetches only when the cache is older than `refresh_minutes`, or when you press `r`. Agent and
+workspace data come from `herdr agent list` and `herdr workspace list`; without a running Herdr
+server that section says so and the rest still updates. Set `NO_COLOR` for a plain view.
 
 ## Configuration
 

@@ -25,7 +25,7 @@ export function fillGlyph(usedPercent: number): string {
   return FILL_GLYPHS[step]!;
 }
 
-function formatUsd(amount: number): string {
+export function formatUsd(amount: number): string {
   return amount < 10 ? `$${amount.toFixed(2)}` : `$${Math.round(amount)}`;
 }
 
@@ -37,12 +37,17 @@ export function headroom(snapshot: ProviderSnapshot): Window | undefined {
   );
 }
 
-/** `claude ◑46% 3d`, `kataleptic $271`, or `<label> n/a`; `labels` renames providers and accounts. */
-function formatProvider(snapshot: ProviderSnapshot, now: Date, labels: Record<string, string>): string {
+/** The provider or Claude account name, renamed by `labels` when it has an entry. */
+export function displayName(snapshot: ProviderSnapshot, labels: Record<string, string>): string {
   const name = snapshot.provider.startsWith(CLAUDE_ACCOUNT_PREFIX)
     ? snapshot.provider.slice(CLAUDE_ACCOUNT_PREFIX.length)
     : snapshot.provider;
-  const label = Object.hasOwn(labels, name) ? labels[name]! : name;
+  return Object.hasOwn(labels, name) ? labels[name]! : name;
+}
+
+/** `claude ◑46% 3d`, `kataleptic $271`, or `<label> n/a`; `labels` renames providers and accounts. */
+function formatProvider(snapshot: ProviderSnapshot, now: Date, labels: Record<string, string>): string {
+  const label = displayName(snapshot, labels);
   if (snapshot.provider === "kataleptic") {
     return snapshot.spendUsd === undefined ? `${label} n/a` : `${label} ${formatUsd(snapshot.spendUsd)}`;
   }
